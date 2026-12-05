@@ -40,14 +40,14 @@
     <div class="table-scroll"><table class="data-table">
       <thead>
         <tr>
-          <th v-for="column in meta.fields" :key="column">{{ column }}</th>
+          <th v-for="column in columns" :key="column">{{ column }}</th>
           <th>当前状态</th>
           <th>可执行动作</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
-          <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
+          <td v-for="column in columns" :key="column">{{ row[column] ?? '—' }}</td>
           <td>{{ row.status }}</td>
           <td class="row-actions">
             <button
@@ -56,19 +56,41 @@
               class="link"
               type="button"
               :data-testid="`action-${row.id}-${action}`"
-              @click="runAction(action, row)"
+              @click="needsConfirmation(action) ? openConfirm(action, row) : runAction(action, row)"
             >
               {{ action }}
             </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
-          <td :colspan="meta.fields.length + 2" class="empty-state">
+          <td :colspan="columns.length + 2" class="empty-state">
             暂无{{ meta.name }}数据，可先登记{{ meta.entity }}
           </td>
         </tr>
       </tbody>
     </table></div>
+
+    <div v-if="confirmingRow" class="modal-backdrop" data-testid="confirm-modal">
+      <div class="modal">
+        <h3>{{ confirmValues.action }} · {{ confirmingRow[meta.fields[0]] }}</h3>
+        <dl v-if="trace" class="confirm-trace" data-testid="review-trace">
+          <div v-for="item in traceDisplay" :key="item.label" class="trace-item">
+            <dt>{{ item.label }}</dt>
+            <dd>{{ item.value ?? '—' }}</dd>
+          </div>
+        </dl>
+        <label v-for="field in confirmFields" :key="field" class="create-field">
+          <span>{{ field }}</span>
+          <input v-model="confirmValues[field]" :data-testid="`confirm-${field}`" />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="confirmingRow = null">取消</button>
+          <button class="btn primary" data-testid="submit-confirm" type="button" @click="submitConfirm">
+            确认提交
+          </button>
+        </div>
+      </div>
+    </div>
 
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
@@ -88,6 +110,7 @@
 
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
+      <span v-if="noticeMessage" class="notice-text" data-testid="notice">{{ noticeMessage }}</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
   </section>
@@ -98,7 +121,9 @@ import { computed, onMounted, ref } from 'vue'
 
 import {
   createEntry,
+  displayFields,
   downloadEntries,
+  getEntry,
   listEntries,
   moduleMeta,
   runAction as applyAction,
@@ -107,14 +132,24 @@ import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
+const columns = displayFields(meta.key)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const noticeMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const confirmingRow = ref<EntryRow | null>(null)
+const confirmValues = ref<Record<string, string>>({})
+const trace = ref<Record<string, unknown> | null>(null)
+const confirmFields = computed(() => {
+  if (meta.key === 'review') return ['人工等级', '人工意见']
+  if (meta.key === 'risk_result') return ['人工等级', '人工意见']
+  return []
+})
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -157,6 +192,7 @@ async function submitCreate() {
     const result = await createEntry(meta.key, createValues.value)
     if (!result.ok) throw new Error(result.message)
     showCreate.value = false
+    noticeMessage.value = result.message
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '登记失败'
@@ -165,11 +201,64 @@ async function submitCreate() {
   }
 }
 
-async function runAction(action: string, row: EntryRow) {
+function needsConfirmation(action: string) {
+  return action === '复核确认' || (meta.key === 'risk_result' && action === '评估确认')
+}
+
+const traceDisplay = computed(() => {
+  const data = trace.value
+  if (!data) return []
+  return [
+    { label: '来源评估', value: data['来源评估'] },
+    { label: '来源条款', value: data['来源条款'] },
+    { label: '原始等级', value: data['原始等级'] },
+    { label: '模型置信度', value: data['模型置信度'] },
+    { label: '命中分类', value: data['命中分类'] },
+    { label: '人工等级', value: data['人工等级'] },
+    { label: '生效的人工意见', value: data['生效的人工意见'] },
+    { label: '状态', value: data['状态'] },
+  ]
+})
+
+function openConfirm(action: string, row: EntryRow) {
+  confirmingRow.value = row
+  confirmValues.value = {
+    action,
+    '人工等级': String(row['原评估结果'] ?? row['风险等级'] ?? ''),
+    '人工意见': '',
+  }
+  trace.value = null
   errorMessage.value = ''
+  void loadTrace(row)
+}
+
+async function loadTrace(row: EntryRow) {
+  if (meta.key !== 'review' && meta.key !== 'risk_result') return
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const detail = await getEntry(meta.key, Number(row.id))
+    trace.value = (detail['复核链路'] as unknown as Record<string, unknown> | undefined) ?? null
+  } catch {
+    trace.value = null
+  }
+}
+
+async function submitConfirm() {
+  if (!confirmingRow.value) return
+  const action = confirmValues.value.action
+  const values = { ...confirmValues.value }
+  delete values.action
+  await runAction(action, confirmingRow.value, values)
+  if (errorMessage.value) return
+  confirmingRow.value = null
+}
+
+async function runAction(action: string, row: EntryRow, values: Record<string, string> = {}) {
+  errorMessage.value = ''
+  noticeMessage.value = ''
+  try {
+    const result = await applyAction(meta.key, Number(row.id), action, values)
     if (!result.ok) throw new Error(result.message)
+    noticeMessage.value = result.message
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'

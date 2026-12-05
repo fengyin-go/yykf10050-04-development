@@ -1,8 +1,8 @@
 import { request } from './client'
-import { moduleMeta } from '@/data/modules'
+import { displayFields, moduleMeta } from '@/data/modules'
 import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
 
-export { moduleMeta }
+export { displayFields, moduleMeta }
 
 export async function listEntries(
   key: string,
@@ -23,6 +23,12 @@ export async function listEntries(
   }
 }
 
+export async function getEntry(key: string, id: number): Promise<EntryRow> {
+  const response = await request(`/api/${key}/${id}`)
+  if (!response.ok) throw new Error('业务记录读取失败')
+  return await response.json()
+}
+
 export async function createEntry(
   key: string,
   values: Record<string, string>,
@@ -38,11 +44,33 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  values: Record<string, string> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values }),
   })
+  return await response.json()
+}
+
+export async function loadThreshold(): Promise<number> {
+  const response = await request('/api/scoring/threshold')
+  if (!response.ok) throw new Error('转人工阈值读取失败')
+  return (await response.json()).threshold
+}
+
+export async function saveThreshold(threshold: number): Promise<number> {
+  const response = await request('/api/scoring/threshold', {
+    method: 'POST',
+    body: JSON.stringify({ threshold }),
+  })
+  if (!response.ok) throw new Error('转人工阈值保存失败')
+  return (await response.json()).threshold
+}
+
+export async function reassessAll(): Promise<ActionResult> {
+  const response = await request('/api/risk_result/reassess', { method: 'POST' })
+  if (!response.ok) throw new Error('重新评估失败')
   return await response.json()
 }
 

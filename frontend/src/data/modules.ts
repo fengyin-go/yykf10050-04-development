@@ -42,8 +42,8 @@ export const MODULES: ModuleMeta[] = [
     key: "risk_result",
     name: "风险评估",
     entity: "风险评估",
-    desc: "法务在风险评估中核对评估编号与条款编号，由负责人执行评估确认。",
-    fields: ["评估编号", "条款编号", "风险等级", "置信度值", "负责人", "附注"],
+    desc: "未知与低风险条款在此办理；复核人确认人工结论时按评估编号与复核记录逐条核对原始等级。",
+    fields: ["评估编号", "条款编号", "条款原文", "风险等级", "置信度", "命中分类", "判定签名", "负责人", "附注"],
     statuses: ["草稿", "待确认", "已确认", "已撤回"],
     actions: ["评估确认", "提交确认", "撤回记录"],
     hold: null,
@@ -54,13 +54,13 @@ export const MODULES: ModuleMeta[] = [
     key: "review",
     name: "人工复核",
     entity: "人工复核",
-    desc: "法务在人工复核中核对复核编号与原评估结果，由负责人执行复核确认。",
-    fields: ["复核编号", "原评估结果", "复核意见", "最终结论", "负责人", "附注"],
-    statuses: ["草稿", "待确认", "已确认", "已撤回"],
+    desc: "临界风险条款进入此处的待复核候选；确认时接续有效候选或重新领取对应记录，人工意见优先生效。",
+    fields: ["复核编号", "来源评估", "来源条款", "原评估结果", "模型置信度", "命中分类", "触发原因", "人工等级", "人工意见", "最终结论", "负责人", "附注"],
+    statuses: ["待复核", "已复核", "已失效", "已撤回"],
     actions: ["复核确认", "提交确认", "撤回记录"],
     hold: null,
-    actionTargets: {"复核确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
-    metrics: ["复核总数", "待确认复核", "已确认复核"],
+    actionTargets: {"复核确认": "已复核", "提交确认": "待复核", "撤回记录": "已撤回"},
+    metrics: ["复核总数", "待复核", "已复核"],
   },
   {
     key: "template",
@@ -242,6 +242,18 @@ export const MODULES: ModuleMeta[] = [
     actionTargets: {"报告确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
     metrics: ["报告总数", "待确认报告", "已确认报告"],
   },
+  {
+    key: "triage",
+    name: "分流待办",
+    entity: "分流待办",
+    desc: "每次条款判定的可办理候选；未知与低风险送风险评估，临界风险送人工复核，来源评估可直接追溯。",
+    fields: ["待办编号", "条款编号", "来源评估", "分流类型", "置信度", "命中分类", "办理入口", "来源", "负责人", "附注"],
+    statuses: ["待办理", "办理中", "已办理", "已归档"],
+    actions: ["领取办理", "办理完成", "归档记录"],
+    hold: null,
+    actionTargets: {"领取办理": "办理中", "办理完成": "已办理", "归档记录": "已归档"},
+    metrics: ["待办总数", "待办理", "已办理"],
+  },
 ]
 
 export const MODULE_BY_KEY: Map<string, ModuleMeta> = new Map(
@@ -252,4 +264,24 @@ export function moduleMeta(key: string): ModuleMeta {
   const meta = MODULE_BY_KEY.get(key)
   if (!meta) throw new Error(`没有登记名为 ${key} 的业务模块`)
   return meta
+}
+
+// 展示用字段：把状态与来源链路一并放到表格末尾，登记表单仍按 fields 收敛。
+const LIST_DISPLAY_FIELDS: Record<string, string[]> = {
+  risk_result: [
+    "评估编号", "条款编号", "条款原文", "风险等级", "置信度", "命中分类", "判定签名",
+    "复核状态", "人工等级", "人工意见", "负责人", "附注",
+  ],
+  review: [
+    "复核编号", "来源评估", "来源条款", "原评估结果", "模型置信度", "命中分类",
+    "触发原因", "触发阈值", "人工等级", "人工意见", "最终结论", "状态",
+  ],
+  triage: [
+    "待办编号", "条款编号", "来源评估", "分流类型", "置信度", "命中分类",
+    "办理入口", "来源", "状态", "负责人", "附注",
+  ],
+}
+
+export function displayFields(key: string): string[] {
+  return LIST_DISPLAY_FIELDS[key] ?? moduleMeta(key).fields
 }

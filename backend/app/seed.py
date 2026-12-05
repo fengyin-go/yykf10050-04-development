@@ -605,3 +605,6 @@ SEED_ROWS: dict[str, list[dict[str, Any]]] = {
   '负责人': '审核报告样例3',
   '附注': '审核报告样例3'}]
 }
+
+# 分流待办由条款判定运行时生成，示例数据保持为空，避免演示时混入假候选。
+SEED_ROWS.setdefault("triage", [])
